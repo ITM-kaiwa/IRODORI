@@ -936,6 +936,25 @@ function drawRandomStudentCard() {
         currentCardData = finalCard;
         renderStudentCardDetail(finalCard);
 
+        // 教員用画面（index2.html）連携用に引かれたカード情報を保存
+        try {
+          const cardPayload = {
+            id: finalCard.id,
+            title: finalCard.title,
+            level: finalCard.level,
+            timestamp: Date.now()
+          };
+          localStorage.setItem('irodori_drawn_card', JSON.stringify(cardPayload));
+          localStorage.setItem('irodori_drawn_card_id', finalCard.id);
+          if (typeof BroadcastChannel !== "undefined") {
+            const bc = new BroadcastChannel("irodori_channel");
+            bc.postMessage({ type: "CARD_DRAWN", card: cardPayload });
+            bc.close();
+          }
+        } catch (e) {
+          console.warn("Storage sync failed:", e);
+        }
+
         isRouletteSpinning = false;
         setControlsLocked(false);
         drawBtn.classList.remove("spinning-btn");

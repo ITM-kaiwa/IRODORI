@@ -144,6 +144,76 @@ h1 {
   box-shadow: 0 0 0 3px rgba(0, 196, 180, 0.25);
 }
 
+/* ロールプレイ番号選択 ＋ 番号を取得ボタン */
+.card-select-container {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  width: 100%;
+}
+.card-select-container .styled-select {
+  flex: 1;
+  min-width: 0;
+}
+.btn-fetch-card {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 14px;
+  font-size: 0.95em;
+  font-weight: bold;
+  background: linear-gradient(135deg, #0284c7, #0369a1);
+  color: #ffffff;
+  border: 2px solid #0284c7;
+  border-radius: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(2, 132, 199, 0.25);
+  transition: all 0.2s ease;
+}
+.btn-fetch-card:hover {
+  background: linear-gradient(135deg, #0369a1, #075985);
+  border-color: #0369a1;
+  box-shadow: 0 4px 10px rgba(2, 132, 199, 0.35);
+  transform: translateY(-1px);
+}
+.btn-fetch-card:active {
+  transform: scale(0.97);
+}
+.btn-fetch-card.success-flash {
+  background: linear-gradient(135deg, #10b981, #059669) !important;
+  border-color: #059669 !important;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.5) !important;
+}
+
+@keyframes selectPulse {
+  0% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0.7); }
+  50% { box-shadow: 0 0 0 6px rgba(2, 132, 199, 0.3); }
+  100% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0); }
+}
+.highlight-pulse {
+  animation: selectPulse 1.2s ease-out;
+}
+
+@media (max-width: 480px) {
+  .btn-fetch-card {
+    padding: 10px 10px;
+    font-size: 0.88em;
+  }
+}
+@media (max-width: 380px) {
+  .card-select-container {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .btn-fetch-card {
+    width: 100%;
+    padding: 9px 12px;
+  }
+}
+
 /* 前後ナビゲーションボタン */
 .nav-buttons {
   display: flex;
@@ -786,9 +856,14 @@ footer {
 
     <div class="selector-row">
       <label class="selector-label" for="cardSelect">2. ロールプレイ番号を選択:</label>
-      <select id="cardSelect" class="styled-select" onchange="onCardSelect()">
-        <option value="">-- 番号を選択してください --</option>
-      </select>
+      <div class="card-select-container">
+        <select id="cardSelect" class="styled-select" onchange="onCardSelect()">
+          <option value="">-- 番号を選択してください --</option>
+        </select>
+        <button type="button" class="btn-fetch-card" id="fetchCardBtn" onclick="fetchDrawnCard()" title="index.htmlで引かれたカードの番号を取得して選択">
+          <span class="btn-fetch-icon">📥</span> 番号を取得
+        </button>
+      </div>
     </div>
 
     <div class="nav-buttons">
@@ -1033,6 +1108,132 @@ function onCardSelect() {
   renderTeacherCard(currentCardData);
   updateNavButtons();
 }
+
+// index.html で引かれたカード番号を取得して反映
+let fetchBtnResetTimer = null;
+function fetchDrawnCard(isSilent = false) {
+  let stored = null;
+  try {
+    stored = localStorage.getItem('irodori_drawn_card') || localStorage.getItem('irodori_drawn_card_id');
+  } catch (e) {
+    console.warn("localStorage read failed:", e);
+  }
+
+  if (!stored) {
+    if (!isSilent) {
+      alert("index.html でカードがまだ引かれていません。\n先に同じブラウザの index.html で「🎰 Rút thẻ học sinh」を押してカードを引いてください。");
+    }
+    return false;
+  }
+
+  let cardId = null;
+  try {
+    const parsed = JSON.parse(stored);
+    if (typeof parsed === "object" && parsed !== null) {
+      cardId = parsed.id;
+    } else {
+      cardId = String(parsed);
+    }
+  } catch (e) {
+    cardId = stored;
+  }
+
+  if (!cardId) {
+    if (!isSilent) {
+      alert("取得したカード情報に有効な番号が含まれていませんでした。");
+    }
+    return false;
+  }
+
+  if (typeof rolePlayData === "undefined" || rolePlayData.length === 0) {
+    alert("data.js が正しく読み込まれていません。");
+    return false;
+  }
+
+  // 対象カードを検索
+  const targetCard = rolePlayData.find(c => String(c.id) === String(cardId));
+  if (!targetCard) {
+    if (!isSilent) {
+      alert(`カード番号「${cardId}」に対応するロールプレイが見つかりませんでした。`);
+    }
+    return false;
+  }
+
+  // コース判定（入門: nhapmon, 初級1: socap1, 初級2: socap2）
+  let targetCourse = "nhapmon";
+  if (targetCard.level.startsWith("socap1")) {
+    targetCourse = "socap1";
+  } else if (targetCard.level.startsWith("socap2")) {
+    targetCourse = "socap2";
+  } else if (targetCard.level.startsWith("nhapmon")) {
+    targetCourse = "nhapmon";
+  }
+
+  // 必要ならコースを切り替え
+  const courseSelect = document.getElementById("courseSelect");
+  if (courseSelect && courseSelect.value !== targetCourse) {
+    courseSelect.value = targetCourse;
+    onCourseChange();
+  }
+
+  // カードを選択
+  const cardSelect = document.getElementById("cardSelect");
+  if (!cardSelect) return false;
+
+  cardSelect.value = targetCard.id;
+  onCardSelect();
+
+  // 視覚的フィードバック（ボタンとセレクト枠のアニメーション）
+  const fetchBtn = document.getElementById("fetchCardBtn");
+  if (fetchBtn) {
+    const originalHtml = `<span class="btn-fetch-icon">📥</span> 番号を取得`;
+    if (fetchBtnResetTimer) clearTimeout(fetchBtnResetTimer);
+    fetchBtn.classList.add("success-flash");
+    fetchBtn.innerHTML = `✅ 取得: ${targetCard.id}`;
+    fetchBtnResetTimer = setTimeout(() => {
+      fetchBtn.classList.remove("success-flash");
+      fetchBtn.innerHTML = originalHtml;
+      fetchBtnResetTimer = null;
+    }, 2000);
+  }
+
+  cardSelect.classList.remove("highlight-pulse");
+  void cardSelect.offsetWidth; // リフロー強制
+  cardSelect.classList.add("highlight-pulse");
+
+  return true;
+}
+
+// 他タブ（index.html）でカードが引かれた際のイベント待受
+window.addEventListener("storage", (e) => {
+  if (e.key === "irodori_drawn_card" && e.newValue) {
+    try {
+      const parsed = JSON.parse(e.newValue);
+      const fetchBtn = document.getElementById("fetchCardBtn");
+      if (fetchBtn && parsed && parsed.id) {
+        fetchBtn.title = `新しく引かれたカードがあります (番号: ${parsed.id})`;
+        fetchBtn.classList.add("highlight-pulse");
+        setTimeout(() => fetchBtn.classList.remove("highlight-pulse"), 2000);
+      }
+    } catch (err) {}
+  }
+});
+
+try {
+  if (typeof BroadcastChannel !== "undefined") {
+    const bc = new BroadcastChannel("irodori_channel");
+    bc.onmessage = (event) => {
+      if (event.data && event.data.type === "CARD_DRAWN") {
+        const fetchBtn = document.getElementById("fetchCardBtn");
+        if (fetchBtn && event.data.card && event.data.card.id) {
+          fetchBtn.title = `新しく引かれたカードがあります (番号: ${event.data.card.id})`;
+          fetchBtn.classList.add("highlight-pulse");
+          setTimeout(() => fetchBtn.classList.remove("highlight-pulse"), 2000);
+        }
+      }
+    };
+  }
+} catch (e) {}
 
 // 前後送りボタン
 function navigateCard(direction) {
