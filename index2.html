@@ -1143,32 +1143,131 @@ function onCardSelect() {
 }
 
 // index.html で引かれたカード番号を取得して反映
-let fetchBtnResetTimer = null;
-function fetchDrawnCard(isSilent = false) {
-  let stored = null;
-  try {
-    stored = localStorage.getItem('irodori_drawn_card') || localStorage.getItem('irodori_drawn_card_id');
-  } catch (e) {
-    console.warn("localStorage read failed:", e);
-  }
+const DRAWN_CARD_STORAGE_KEY = "irodori_drawn_card";
+const DRAWN_CARD_ID_KEY = "irodori_drawn_card_id";
+const SESSION_COOKIE_NAME = "irodori_session_active";
 
-  if (!stored) {
-    if (!isSilent) {
-      alert("index.html でカードがまだ引かれていません。\n先に同じブラウザの index.html で「🎰 Rút thẻ học sinh」を押してカードを引いてください。");
+function hasActiveSessionCookie() {
+  try {
+    if (location.protocol !== "http:" && location.protocol !== "https:") {
+      return true;
     }
-    return false;
+    return document.cookie.split(";").some(c => c.trim().startsWith(`${SESSION_COOKIE_NAME}=1`));
+  } catch (e) {
+    return true;
   }
+}
+
+function clearStoredDrawnCard() {
+  try {
+    localStorage.removeItem(DRAWN_CARD_STORAGE_KEY);
+    localStorage.removeItem(DRAWN_CARD_ID_KEY);
+  } catch (e) {}
+}
+
+// 起動時にブラウザ再起動前の古い残存データがあればクリア
+window.addEventListener("DOMContentLoaded", () => {
+  if (!hasActiveSessionCookie()) {
+    clearStoredDrawnCard();
+  }
+});
+
+function queryLiveCardFromIndexHtml(timeoutMs = 150) {
+  return new Promise((resolve) => {
+    if (typeof BroadcastChannel === "undefined") {
+      resolve({ responded: false, hasCard: false, card: null });
+      return;
+    }
+    let settled = false;
+    let timer = null;
+    let bc = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (bc) {
+        try { bc.close(); } catch (e) {}
+      }
+      resolve(result);
+    };
+    try {
+      bc = new BroadcastChannel("irodori_channel");
+      bc.onmessage = (event) => {
+        if (event.data && event.data.type === "CURRENT_CARD_RESPONSE") {
+          finish({
+            responded: true,
+            hasCard: Boolean(event.data.hasCard && event.data.card),
+            card: event.data.card || null
+          });
+        }
+      };
+      bc.postMessage({ type: "REQUEST_CURRENT_CARD" });
+      timer = setTimeout(() => {
+        finish({ responded: false, hasCard: false, card: null });
+      }, timeoutMs);
+    } catch (e) {
+      finish({ responded: false, hasCard: false, card: null });
+    }
+  });
+}
+
+let fetchBtnResetTimer = null;
+let isFetchingDrawnCard = false;
+async function fetchDrawnCard(isSilent = false) {
+  if (isFetchingDrawnCard) return false;
+  isFetchingDrawnCard = true;
 
   let cardId = null;
   try {
-    const parsed = JSON.parse(stored);
-    if (typeof parsed === "object" && parsed !== null) {
-      cardId = parsed.id;
+    // 1. 開いている index.html タブがあればリアルタイムの状態を優先確認
+    const live = await queryLiveCardFromIndexHtml(150);
+    if (live.responded) {
+      if (live.hasCard && live.card && live.card.id) {
+        cardId = live.card.id;
+      } else {
+        clearStoredDrawnCard();
+        if (!isSilent) {
+          alert("index.html でカードがまだ引かれていません。\n先に同じブラウザの index.html で「🎰 Rút thẻ học sinh」を押してカードを引いてください。");
+        }
+        return false;
+      }
     } else {
-      cardId = String(parsed);
+      // 2. index.html からの応答がない場合はセッションCookieとlocalStorageを確認
+      if (!hasActiveSessionCookie()) {
+        clearStoredDrawnCard();
+        if (!isSilent) {
+          alert("index.html でカードがまだ引かれていません。\n先に同じブラウザの index.html で「🎰 Rút thẻ học sinh」を押してカードを引いてください。");
+        }
+        return false;
+      }
+
+      let stored = null;
+      try {
+        stored = localStorage.getItem(DRAWN_CARD_STORAGE_KEY) || localStorage.getItem(DRAWN_CARD_ID_KEY);
+      } catch (e) {
+        console.warn("localStorage read failed:", e);
+      }
+
+      if (!stored) {
+        if (!isSilent) {
+          alert("index.html でカードがまだ引かれていません。\n先に同じブラウザの index.html で「🎰 Rút thẻ học sinh」を押してカードを引いてください。");
+        }
+        return false;
+      }
+
+      try {
+        const parsed = JSON.parse(stored);
+        if (typeof parsed === "object" && parsed !== null) {
+          cardId = parsed.id;
+        } else {
+          cardId = String(parsed);
+        }
+      } catch (e) {
+        cardId = stored;
+      }
     }
-  } catch (e) {
-    cardId = stored;
+  } finally {
+    isFetchingDrawnCard = false;
   }
 
   if (!cardId) {
@@ -1256,12 +1355,16 @@ try {
   if (typeof BroadcastChannel !== "undefined") {
     const bc = new BroadcastChannel("irodori_channel");
     bc.onmessage = (event) => {
+      const fetchBtn = document.getElementById("fetchCardBtn");
       if (event.data && event.data.type === "CARD_DRAWN") {
-        const fetchBtn = document.getElementById("fetchCardBtn");
         if (fetchBtn && event.data.card && event.data.card.id) {
           fetchBtn.title = `新しく引かれたカードがあります (番号: ${event.data.card.id})`;
           fetchBtn.classList.add("highlight-pulse");
           setTimeout(() => fetchBtn.classList.remove("highlight-pulse"), 2000);
+        }
+      } else if (event.data && event.data.type === "CARD_CLEARED") {
+        if (fetchBtn) {
+          fetchBtn.title = "index.htmlで引かれたカードの番号を取得して選択";
         }
       }
     };

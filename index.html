@@ -724,6 +724,98 @@ let currentCardData = null;
 let isTeacherCardVisible = false;
 let timerInterval = null;
 
+const DRAWN_CARD_STORAGE_KEY = "irodori_drawn_card";
+const DRAWN_CARD_ID_KEY = "irodori_drawn_card_id";
+const SESSION_COOKIE_NAME = "irodori_session_active";
+
+function setSessionCookie(active) {
+  try {
+    if (location.protocol === "http:" || location.protocol === "https:") {
+      if (active) {
+        document.cookie = `${SESSION_COOKIE_NAME}=1; path=/; SameSite=Lax`;
+      } else {
+        document.cookie = `${SESSION_COOKIE_NAME}=; path=/; max-age=0; SameSite=Lax`;
+      }
+    }
+  } catch (e) {}
+}
+
+function saveDrawnCardState(card) {
+  try {
+    const cardPayload = {
+      id: card.id,
+      title: card.title,
+      level: card.level,
+      timestamp: Date.now()
+    };
+    localStorage.setItem(DRAWN_CARD_STORAGE_KEY, JSON.stringify(cardPayload));
+    localStorage.setItem(DRAWN_CARD_ID_KEY, card.id);
+    setSessionCookie(true);
+    if (typeof BroadcastChannel !== "undefined") {
+      const bc = new BroadcastChannel("irodori_channel");
+      bc.postMessage({ type: "CARD_DRAWN", card: cardPayload });
+      bc.close();
+    }
+  } catch (e) {
+    console.warn("Storage sync failed:", e);
+  }
+}
+
+function clearDrawnCardState() {
+  try {
+    localStorage.removeItem(DRAWN_CARD_STORAGE_KEY);
+    localStorage.removeItem(DRAWN_CARD_ID_KEY);
+    setSessionCookie(false);
+    if (typeof BroadcastChannel !== "undefined") {
+      const bc = new BroadcastChannel("irodori_channel");
+      bc.postMessage({ type: "CARD_CLEARED" });
+      bc.close();
+    }
+  } catch (e) {}
+}
+
+// ページ読み込み時・終了時に古い残存データをクリア
+window.addEventListener("DOMContentLoaded", () => {
+  clearDrawnCardState();
+});
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted) {
+    clearDrawnCardState();
+  }
+});
+window.addEventListener("beforeunload", () => {
+  clearDrawnCardState();
+});
+
+// index2.html からの現在のカード問い合わせに応答
+try {
+  if (typeof BroadcastChannel !== "undefined") {
+    const irodoriSyncChannel = new BroadcastChannel("irodori_channel");
+    irodoriSyncChannel.onmessage = (event) => {
+      if (event.data && event.data.type === "REQUEST_CURRENT_CARD") {
+        if (currentCardData) {
+          irodoriSyncChannel.postMessage({
+            type: "CURRENT_CARD_RESPONSE",
+            hasCard: true,
+            card: {
+              id: currentCardData.id,
+              title: currentCardData.title,
+              level: currentCardData.level,
+              timestamp: Date.now()
+            }
+          });
+        } else {
+          irodoriSyncChannel.postMessage({
+            type: "CURRENT_CARD_RESPONSE",
+            hasCard: false,
+            card: null
+          });
+        }
+      }
+    };
+  }
+} catch (e) {}
+
 // ルーレット制御用変数
 let isRouletteSpinning = false;
 let rouletteTimeoutId = null;
@@ -938,23 +1030,7 @@ function drawRandomStudentCard() {
         renderStudentCardDetail(finalCard);
 
         // 教員用画面（index2.html）連携用に引かれたカード情報を保存
-        try {
-          const cardPayload = {
-            id: finalCard.id,
-            title: finalCard.title,
-            level: finalCard.level,
-            timestamp: Date.now()
-          };
-          localStorage.setItem('irodori_drawn_card', JSON.stringify(cardPayload));
-          localStorage.setItem('irodori_drawn_card_id', finalCard.id);
-          if (typeof BroadcastChannel !== "undefined") {
-            const bc = new BroadcastChannel("irodori_channel");
-            bc.postMessage({ type: "CARD_DRAWN", card: cardPayload });
-            bc.close();
-          }
-        } catch (e) {
-          console.warn("Storage sync failed:", e);
-        }
+        saveDrawnCardState(finalCard);
 
         isRouletteSpinning = false;
         setControlsLocked(false);
@@ -1069,6 +1145,7 @@ function resetAll() {
 
   currentCardData = null;
   isTeacherCardVisible = false;
+  clearDrawnCardState();
 
   const studentEl = document.getElementById("studentCard");
   studentEl.classList.remove("has-content", "roulette-spinning", "roulette-winner");
