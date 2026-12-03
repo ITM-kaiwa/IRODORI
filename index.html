@@ -692,19 +692,20 @@ footer {
     <button class="btn-reset" id="resetBtn" onclick="resetAll()">🔄 リセット</button>
   </div>
 
-  <!-- タイマー ＆ 録音エリア -->
+  <!-- タイマー ＆ 録音エリア（非表示：復元時はこのコメントブロックを解除してください）
   <div class="timer-record-container">
     <button class="btn-secondary" onclick="startTimer(90)">⏱️ 90秒タイマー</button>
     <div id="timerDisplay">01:30</div>
     <button class="btn-record" id="recordBtn" onclick="toggleRecording()">🎙️ 録音開始</button>
   </div>
 
-  <!-- 録音停止後に表示されるオーディオプレイヤー -->
+  [録音停止後に表示されるオーディオプレイヤー]
   <div id="recordingPlaybackArea">
     <div><strong>🎧 今回の録音データ:</strong></div>
     <audio id="recordedAudioPlayer" controls></audio><br>
     <a id="downloadRecordLink" class="download-link" download="roleplay_exam.webm">💾 録音音声（WebM）を保存</a>
   </div>
+  -->
 </div>
 
 <!-- アラート音声ファイル -->
@@ -1082,7 +1083,8 @@ function resetAll() {
   document.getElementById("toggleTeacherBtn").disabled = true;
 
   clearInterval(timerInterval);
-  document.getElementById("timerDisplay").textContent = "01:30";
+  const timerDisplayEl = document.getElementById("timerDisplay");
+  if (timerDisplayEl) timerDisplayEl.textContent = "01:30";
 
   if (isRecording) {
     toggleRecording();
