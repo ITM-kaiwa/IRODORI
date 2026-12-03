@@ -442,10 +442,35 @@ button:active {
   color: white;
   flex: 1;
 }
+.btn-timer.timer-running {
+  background: linear-gradient(45deg, #f59e0b, #d97706);
+}
+.btn-timer.timer-paused {
+  background: linear-gradient(45deg, #0284c7, #0369a1);
+}
+.record-reset-row {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  width: 100%;
+}
 .btn-record {
   background: linear-gradient(45deg, #ef4444, #dc2626);
   color: white;
-  width: 100%;
+  flex: 1.5;
+  min-width: 0;
+}
+.btn-reset {
+  background: #ffffff;
+  color: #475569;
+  border: 1.5px solid #cbd5e1;
+  flex: 1;
+  min-width: 0;
+}
+.btn-reset:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #1e293b;
 }
 .btn-record.recording-active {
   background: linear-gradient(45deg, #b91c1c, #991b1b);
@@ -892,11 +917,14 @@ footer {
   <!-- タイマー ＆ 録音エリア -->
   <div class="timer-record-box">
     <div class="timer-row">
-      <button class="btn-timer" onclick="startTimer(90)">⏱️ 90秒タイマー</button>
+      <button type="button" class="btn-timer" id="timerBtn" onclick="toggleTimer(90)">⏱️ 90秒タイマー</button>
       <div id="timerDisplay">01:30</div>
     </div>
 
-    <button class="btn-record" id="recordBtn" onclick="toggleRecording()">🎙️ 録音開始</button>
+    <div class="record-reset-row">
+      <button type="button" class="btn-record" id="recordBtn" onclick="toggleRecording()">🎙️ 録音開始</button>
+      <button type="button" class="btn-reset" id="resetBtn" onclick="resetTimerAndCard()">🔄 リセット</button>
+    </div>
 
     <div id="recordingPlaybackArea">
       <div><strong>🎧 録音データ:</strong></div>
@@ -1041,7 +1069,12 @@ const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwYj6dQG4M_o_tr
 
 let currentCourseCards = [];
 let currentCardData = null;
+const DEFAULT_TIMER_SECONDS = 90;
 let timerInterval = null;
+let isTimerRunning = false;
+let isTimerPaused = false;
+let timerRemainingMs = DEFAULT_TIMER_SECONDS * 1000;
+let timerEndTime = 0;
 
 // 録音用変数
 let mediaRecorder = null;
@@ -1551,27 +1584,72 @@ function escapeHtml(str) {
 }
 
 // ==========================================
-// タイマー機能（90秒）
+// タイマー機能（90秒：開始・一時停止・再開・リセット）
 // ==========================================
-function startTimer(seconds) {
-  clearInterval(timerInterval);
+function formatTimerSeconds(totalSeconds) {
+  const minutes = Math.floor(totalSeconds / 60);
+  const remainingSeconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+}
+
+function updateTimerButtonUI() {
+  const timerBtn = document.getElementById("timerBtn");
+  if (!timerBtn) return;
+  timerBtn.classList.remove("timer-running", "timer-paused");
+  if (isTimerRunning) {
+    timerBtn.classList.add("timer-running");
+    timerBtn.innerHTML = "⏸️ 一時停止";
+  } else if (isTimerPaused) {
+    timerBtn.classList.add("timer-paused");
+    timerBtn.innerHTML = "▶️ 再開";
+  } else {
+    timerBtn.innerHTML = "⏱️ 90秒タイマー";
+  }
+}
+
+function toggleTimer(seconds = DEFAULT_TIMER_SECONDS) {
   const display = document.getElementById("timerDisplay");
   const sound = document.getElementById("alertSound");
-  const startTime = Date.now();
-  const endTime = startTime + (seconds * 1000);
 
-  updateDisplay();
-  timerInterval = setInterval(updateDisplay, 200);
+  if (isTimerRunning) {
+    // 動作中に押された場合は一時停止
+    clearInterval(timerInterval);
+    timerInterval = null;
+    timerRemainingMs = Math.max(0, timerEndTime - Date.now());
+    isTimerRunning = false;
+    isTimerPaused = true;
+    if (display) {
+      display.textContent = formatTimerSeconds(Math.ceil(timerRemainingMs / 1000));
+    }
+    updateTimerButtonUI();
+    return;
+  }
+
+  // 未開始または一時停止中から開始／再開
+  if (!isTimerPaused) {
+    timerRemainingMs = seconds * 1000;
+  }
+  timerEndTime = Date.now() + timerRemainingMs;
+  isTimerRunning = true;
+  isTimerPaused = false;
+  updateTimerButtonUI();
 
   function updateDisplay() {
-    const now = Date.now();
-    let timeLeft = Math.max(0, Math.ceil((endTime - now) / 1000));
-    let minutes = Math.floor(timeLeft / 60);
-    let remainingSeconds = timeLeft % 60;
-    display.textContent = `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+    const msLeft = Math.max(0, timerEndTime - Date.now());
+    const timeLeft = Math.ceil(msLeft / 1000);
+    if (display) {
+      display.textContent = formatTimerSeconds(timeLeft);
+    }
 
     if (timeLeft <= 0) {
       clearInterval(timerInterval);
+      timerInterval = null;
+      isTimerRunning = false;
+      isTimerPaused = false;
+      timerRemainingMs = DEFAULT_TIMER_SECONDS * 1000;
+      timerEndTime = 0;
+      updateTimerButtonUI();
+
       if (sound) {
         sound.currentTime = 0;
         sound.play().catch(e => console.warn("音声再生エラー:", e));
@@ -1584,6 +1662,46 @@ function startTimer(seconds) {
       }, 100);
     }
   }
+
+  updateDisplay();
+  timerInterval = setInterval(updateDisplay, 200);
+}
+
+function resetTimer() {
+  clearInterval(timerInterval);
+  timerInterval = null;
+  isTimerRunning = false;
+  isTimerPaused = false;
+  timerRemainingMs = DEFAULT_TIMER_SECONDS * 1000;
+  timerEndTime = 0;
+
+  const display = document.getElementById("timerDisplay");
+  if (display) {
+    display.textContent = formatTimerSeconds(DEFAULT_TIMER_SECONDS);
+  }
+
+  const sound = document.getElementById("alertSound");
+  if (sound) {
+    sound.pause();
+    sound.currentTime = 0;
+  }
+
+  updateTimerButtonUI();
+}
+
+function resetTimerAndCard() {
+  resetTimer();
+
+  const cardSelect = document.getElementById("cardSelect");
+  if (cardSelect) {
+    cardSelect.value = "";
+    onCardSelect();
+  }
+
+  const studentContent = document.getElementById("studentAccordionContent");
+  const studentArrow = document.getElementById("accordionArrow");
+  if (studentContent) studentContent.classList.remove("open");
+  if (studentArrow) studentArrow.textContent = "▼";
 }
 
 // ==========================================
