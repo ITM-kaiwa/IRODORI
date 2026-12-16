@@ -816,6 +816,126 @@ try {
   }
 } catch (e) {}
 
+// シャッフル山札（デッキ）管理：同じカードが連続・偏って出ないようにする
+const SHUFFLE_DECK_STORAGE_KEY = "irodori_shuffle_decks_v1";
+let cardDeckState = loadCardDeckState();
+
+function loadCardDeckState() {
+  try {
+    const raw = sessionStorage.getItem(SHUFFLE_DECK_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        return {
+          decks: parsed.decks && typeof parsed.decks === "object" ? parsed.decks : {},
+          recent: parsed.recent && typeof parsed.recent === "object" ? parsed.recent : {}
+        };
+      }
+    }
+  } catch (e) {}
+  return { decks: {}, recent: {} };
+}
+
+function saveCardDeckState() {
+  try {
+    sessionStorage.setItem(SHUFFLE_DECK_STORAGE_KEY, JSON.stringify(cardDeckState));
+  } catch (e) {}
+}
+
+function secureRandomInt(maxExclusive) {
+  if (maxExclusive <= 1) return 0;
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const arr = new Uint32Array(1);
+      const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;
+      while (true) {
+        crypto.getRandomValues(arr);
+        if (arr[0] < limit) {
+          return arr[0] % maxExclusive;
+        }
+      }
+    }
+  } catch (e) {}
+  return Math.floor(Math.random() * maxExclusive);
+}
+
+function fisherYatesShuffle(items) {
+  const arr = items.slice();
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = secureRandomInt(i + 1);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function pickNextCardFromDeck(levelKey, filteredCards) {
+  const n = filteredCards.length;
+  if (n === 0) return null;
+  if (n === 1) return filteredCards[0];
+
+  const validIdSet = new Set(filteredCards.map(c => c.id));
+  let deck = Array.isArray(cardDeckState.decks[levelKey])
+    ? cardDeckState.decks[levelKey].filter((id, idx, self) => validIdSet.has(id) && self.indexOf(id) === idx)
+    : [];
+  let recent = Array.isArray(cardDeckState.recent[levelKey])
+    ? cardDeckState.recent[levelKey].filter(id => validIdSet.has(id))
+    : [];
+
+  // 画面上に現在表示中のカードがあれば直近履歴の末尾に反映
+  if (currentCardData && validIdSet.has(currentCardData.id) && recent[recent.length - 1] !== currentCardData.id) {
+    recent.push(currentCardData.id);
+  }
+
+  // 山札が空になったら全カードを再シャッフル（境界での連続・近接重複を回避）
+  if (deck.length === 0) {
+    deck = fisherYatesShuffle(filteredCards.map(c => c.id));
+    const lastId = recent.length > 0 ? recent[recent.length - 1] : null;
+    const avoidCount = n >= 4 ? Math.min(recent.length, 2) : (n >= 2 ? Math.min(recent.length, 1) : 0);
+    const recentAvoidSet = new Set(avoidCount > 0 ? recent.slice(-avoidCount) : []);
+
+    // 先頭カードが直近カードと被らないように調整
+    if (recentAvoidSet.has(deck[0])) {
+      const candidates = [];
+      for (let i = 1; i < deck.length; i++) {
+        if (!recentAvoidSet.has(deck[i])) candidates.push(i);
+      }
+      if (candidates.length > 0) {
+        const swapIdx = candidates[secureRandomInt(candidates.length)];
+        [deck[0], deck[swapIdx]] = [deck[swapIdx], deck[0]];
+      } else if (lastId && deck[0] === lastId) {
+        const fallbackIdx = 1 + secureRandomInt(deck.length - 1);
+        [deck[0], deck[fallbackIdx]] = [deck[fallbackIdx], deck[0]];
+      }
+    }
+
+    // 4枚以上ある場合は2枚目も直前カードを避け、間隔を確保
+    if (n >= 4 && lastId && deck[1] === lastId) {
+      const candidates2 = [];
+      for (let i = 2; i < deck.length; i++) {
+        if (deck[i] !== lastId) candidates2.push(i);
+      }
+      if (candidates2.length > 0) {
+        const swapIdx = candidates2[secureRandomInt(candidates2.length)];
+        [deck[1], deck[swapIdx]] = [deck[swapIdx], deck[1]];
+      }
+    }
+  }
+
+  const nextId = deck.shift();
+  recent.push(nextId);
+  if (recent.length > n) {
+    recent = recent.slice(-n);
+  }
+
+  cardDeckState.decks[levelKey] = deck;
+  cardDeckState.recent[levelKey] = recent;
+  saveCardDeckState();
+
+  return filteredCards.find(c => c.id === nextId) || filteredCards[0];
+}
+
 // ルーレット制御用変数
 let isRouletteSpinning = false;
 let rouletteTimeoutId = null;
@@ -939,13 +1059,8 @@ function drawRandomStudentCard() {
     return;
   }
 
-  // 当選カードを事前に決定（前回と連続しにくいよう配慮）
-  let candidatePool = filteredCards;
-  if (filteredCards.length > 1 && currentCardData) {
-    candidatePool = filteredCards.filter(c => c.title !== currentCardData.title);
-    if (candidatePool.length === 0) candidatePool = filteredCards;
-  }
-  const finalCard = candidatePool[Math.floor(Math.random() * candidatePool.length)];
+  // 山札シャッフル方式で当選カードを決定（全カード一巡＋連続・近接重複回避）
+  const finalCard = pickNextCardFromDeck(selectedLevel, filteredCards);
 
   // 教員カードは一旦リセットして隠す
   hideTeacherCard();
@@ -965,7 +1080,7 @@ function drawRandomStudentCard() {
   // 回転ステップ数（全24ステップで徐々に減速）
   const totalSteps = 24;
   let currentStep = 0;
-  let displayIndex = Math.floor(Math.random() * filteredCards.length);
+  let displayIndex = secureRandomInt(filteredCards.length);
 
   // ルーレット表示枠を初期化
   studentEl.innerHTML = `
