@@ -94,10 +94,11 @@ body {
   cursor: not-allowed;
 }
 
-/* 2枚のカード表示エリア */
+/* カード表示エリア（学生用カードを中央配置。教員用カード復元時は grid-template-columns: 1fr 1fr; に戻す） */
 .cards-container {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 560px);
+  justify-content: center;
   gap: 16px;
   margin-bottom: 16px;
 }
@@ -626,11 +627,9 @@ footer {
   <!-- タイトル ＆ QRコード -->
   <div class="header-area">
     <h1>会話試験：ロールプレイカード</h1>
-    <!-- 非表示：復元時は下のコメントを解除してください
     <a href="index2.html" target="_blank" class="qr-link" title="教員用画面を開く">
       <img src="qr.png" alt="QRコード" class="qr-image">
     </a>
-    -->
   </div>
 
   <!-- タイトルの直下に配置した試験範囲プルダウン -->
@@ -1029,7 +1028,8 @@ function setControlsLocked(locked) {
   document.getElementById("levelSelect").disabled = locked;
   document.getElementById("resetBtn").disabled = locked;
   if (locked) {
-    document.getElementById("toggleTeacherBtn").disabled = true;
+    const toggleTeacherBtn = document.getElementById("toggleTeacherBtn");
+    if (toggleTeacherBtn) toggleTeacherBtn.disabled = true;
   }
 }
 
@@ -1156,7 +1156,8 @@ function drawRandomStudentCard() {
         setControlsLocked(false);
         drawBtn.classList.remove("spinning-btn");
         drawBtn.innerHTML = `🎰 Rút thẻ học sinh`;
-        document.getElementById("toggleTeacherBtn").disabled = false;
+        const toggleTeacherBtn = document.getElementById("toggleTeacherBtn");
+        if (toggleTeacherBtn) toggleTeacherBtn.disabled = false;
       }, 550);
     }
   }
@@ -1215,6 +1216,7 @@ function toggleTeacherCard() {
 
 function showTeacherCard() {
   const teacherEl = document.getElementById("teacherCard");
+  if (!teacherEl) return;
   teacherEl.classList.add("has-content");
 
   const jpListHtml = currentCardData.teacher.instructions_jp
@@ -1241,6 +1243,10 @@ function showTeacherCard() {
 
 function hideTeacherCard() {
   const teacherEl = document.getElementById("teacherCard");
+  if (!teacherEl) {
+    isTeacherCardVisible = false;
+    return;
+  }
   teacherEl.classList.remove("has-content");
   teacherEl.innerHTML = `
     <div class="card-empty-placeholder">
@@ -1277,7 +1283,8 @@ function resetAll() {
   `;
 
   hideTeacherCard();
-  document.getElementById("toggleTeacherBtn").disabled = true;
+  const toggleTeacherBtn = document.getElementById("toggleTeacherBtn");
+  if (toggleTeacherBtn) toggleTeacherBtn.disabled = true;
 
   clearInterval(timerInterval);
   const timerDisplayEl = document.getElementById("timerDisplay");
